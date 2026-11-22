@@ -1,9 +1,17 @@
 {
-  "weeks": 1,
-  "forecasts": 30,
+  "weeks": 2,
+  "forecasts": 60,
   "status": {
-    "open": 30
+    "open": 57,
+    "resolved": 3
   },
-  "resolved_with_forecast": 0,
-  "events": 0
+  "resolved_with_forecast": 3,
+  "events": 3,
+  "brier_market": 0.4215396364936712,
+  "brier_market_recal": 0.43444089418450343,
+  "brier_agent": 0.3491666666666666,
+  "brier_combined": 0.4337980361736397,
+  "weeks_resolved": 1,
+  "agent_minus_market": -0.07237296982700457,
+  "combined_minus_market_recal": -0.0006428580108637135
 }
