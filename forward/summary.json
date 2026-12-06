@@ -1,25 +1,25 @@
 {
-  "weeks": 3,
-  "forecasts": 90,
+  "weeks": 4,
+  "forecasts": 119,
   "status": {
-    "open": 76,
-    "resolved": 14
+    "open": 67,
+    "resolved": 53
   },
-  "resolved_with_forecast": 14,
-  "events": 14,
-  "brier_market": 0.16777686018740626,
-  "brier_market_recal": 0.1707419421914888,
-  "brier_agent": 0.2826,
-  "brier_combined": 0.1700874311769816,
-  "weeks_resolved": 2,
-  "agent_minus_market": 0.11482313981259376,
+  "resolved_with_forecast": 53,
+  "events": 52,
+  "brier_market": 0.15353913728881852,
+  "brier_market_recal": 0.15423086698051852,
+  "brier_agent": 0.25398867924528307,
+  "brier_combined": 0.15436280100806243,
+  "weeks_resolved": 3,
+  "agent_minus_market": 0.10044954195646452,
   "agent_minus_market_ci": [
-    -0.02428447374105233,
-    0.2476667228301734
+    0.027933014804334994,
+    0.16428378245362577
   ],
-  "combined_minus_market_recal": -0.0006545110145071718,
+  "combined_minus_market_recal": 0.00013193402754390235,
   "combined_minus_market_recal_ci": [
-    -0.003092480866931506,
-    0.0015115851393004928
+    -0.0009227966930020029,
+    0.0011510341848751284
   ]
 }
