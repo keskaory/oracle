@@ -212,23 +212,34 @@ def forecast(push: bool) -> None:
         git_push([path, runs], f"forward test: forecasts for {d:%Y-%m-%d}")
 
 
-def outcome_now(market_id: str, asof: str) -> tuple[str, int | None]:
-    """('resolved', 0/1), ('open', None) or ('void', None) for a 50/50 refund."""
+def outcome_now(market_id: str, asof: str) -> tuple[str, int | None, str | None]:
+    """(status, outcome, closed_time): ('resolved', 0/1, t), ('open', None, None) or ('void', None, t) for a
+    50/50 refund. closed_time is when polymarket closed the market, to check the forecast was public before."""
     m = get_json(MARKET_URL.format(market_id), pause=0.1, asof=asof)
     prices = json.loads(m.get("outcomePrices") or "[]")
     if not m.get("closed"):
-        return "open", None
+        return "open", None, None
+    closed = to_utc(m.get("closedTime"))
+    closed = None if pd.isna(closed) else closed.isoformat()
     if prices == ["1", "0"]:
-        return "resolved", 1
+        return "resolved", 1, closed
     if prices == ["0", "1"]:
-        return "resolved", 0
-    return "void", None
+        return "resolved", 0, closed
+    return "void", None, closed
 
 
 def summarize(s: pd.DataFrame) -> dict:
     """scores on resolved questions that have an agent forecast. cis need a few events to mean anything."""
-    r = s[(s["status"] == "resolved") & s["agent_p"].notna()].copy()
-    out = {"resolved_with_forecast": len(r), "events": int(r["event_id"].nunique()) if len(r) else 0}
+    done = s[(s["status"] == "resolved") & s["agent_p"].notna()]
+    # d48: only forecasts that github shows were public before the market closed count. the rest are real
+    # forecasts too, but nobody outside can check that, so they're reported apart
+    late = done[~done["on_time"].astype(bool)]
+    r = done[done["on_time"].astype(bool)].copy()
+    out = {"resolved_with_forecast": len(r), "events": int(r["event_id"].nunique()) if len(r) else 0,
+           "resolved_but_pushed_late": len(late)}
+    if len(late):
+        out["late_brier_market"] = brier(late["market_p"], late["outcome"])
+        out["late_brier_agent"] = brier(late["agent_p"], late["outcome"])
     if len(r):
         r["market_recal_p"] = market_recal(r["market_p"])
         for name in ["market_p", "market_recal_p", "agent_p", "combined_p"]:
@@ -249,12 +260,68 @@ def summarize(s: pd.DataFrame) -> dict:
     return out
 
 
+PUSHES = FWD / "pushes.csv"   # when github first received each predictions file. kept, never recomputed
+ACTIVITY_URL = "https://api.github.com/repos/keskaory/oracle/activity"
+
+
+def github_pushes() -> list[dict]:
+    """github's public log of pushes to the repo: time, and the commits before and after each one.
+    this is the record an outsider can check, unlike a commit date, which the author sets."""
+    out, page = [], 1
+    while page <= 5:
+        r = requests.get(ACTIVITY_URL, params={"activity_type": "push", "per_page": 100, "page": page}, timeout=30)
+        r.raise_for_status()
+        out += [{"t": a["timestamp"], "before": a["before"], "after": a["after"]} for a in r.json()]
+        if len(r.json()) < 100:
+            break
+        page += 1
+    return out
+
+
+def is_ancestor(a: str, b: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=ROOT, capture_output=True).returncode == 0
+
+
+def push_times(files: list[Path]) -> pd.DataFrame:
+    """first push that carried the commit adding each file. a file github hasn't seen yet stays missing and
+    is looked up again next run. once found, the time is saved in pushes.csv and never changed"""
+    known = pd.read_csv(PUSHES, dtype=str) if PUSHES.exists() else pd.DataFrame(columns=["file", "commit", "pushed_at"])
+    todo = [f for f in files if f.name not in set(known["file"])]
+    if todo:
+        log = sorted(github_pushes(), key=lambda p: p["t"])
+        rows = []
+        for f in todo:
+            added = subprocess.run(["git", "log", "--diff-filter=A", "--format=%H", "--", str(f.relative_to(ROOT))],
+                                   cwd=ROOT, capture_output=True, text=True).stdout.split()
+            if not added:
+                continue  # not committed yet
+            commit = added[-1]
+            hit = next((p for p in log if is_ancestor(commit, p["after"]) and not is_ancestor(commit, p["before"])),
+                       None)
+            if hit:
+                rows.append({"file": f.name, "commit": commit[:12], "pushed_at": pd.Timestamp(hit["t"]).isoformat()})
+        if rows:
+            known = pd.concat([known, pd.DataFrame(rows)]).sort_values("file")
+            known.to_csv(PUSHES, index=False)
+    return known
+
+
+def on_time(pushed_at: pd.Series, closed_time: pd.Series) -> pd.Series:
+    # a forecast counts only if github had it before polymarket closed the market. unknown either way = not on time
+    p, c = pd.to_datetime(pushed_at, utc=True), pd.to_datetime(closed_time, utc=True, format="mixed")
+    return (p < c).fillna(False) & p.notna() & c.notna()
+
+
 def score(push: bool) -> None:
     files = sorted(PRED_DIR.glob("*.jsonl"))
-    preds = pd.concat([pd.read_json(f, lines=True, dtype={"market_id": str, "event_id": str}) for f in files])
+    preds = pd.concat([pd.read_json(f, lines=True, dtype={"market_id": str, "event_id": str}).assign(file=f.name)
+                       for f in files])
     asof = snapshot_now().isoformat()
     looked = [outcome_now(m, asof) for m in preds["market_id"]]
-    preds["status"], preds["outcome"] = [x[0] for x in looked], [x[1] for x in looked]
+    preds["status"], preds["outcome"], preds["closed_time"] = zip(*looked)
+    pushed = push_times(files)
+    preds["pushed_at"] = preds["file"].map(pushed.set_index("file")["pushed_at"])
+    preds["on_time"] = on_time(preds["pushed_at"], preds["closed_time"])
     preds["scored_at"] = asof
     preds.to_csv(FWD / "scores.csv", index=False)
     summary = {"weeks": len(files), "forecasts": int(preds["agent_p"].notna().sum()),
@@ -262,13 +329,16 @@ def score(push: bool) -> None:
     (FWD / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     print(json.dumps(summary, indent=2, default=str))
     if push:
-        git_push([FWD / "scores.csv", FWD / "summary.json"], f"forward test: scores as of {asof[:10]}")
+        git_push([f for f in (FWD / "scores.csv", FWD / "summary.json", PUSHES) if f.exists()],
+                 f"forward test: scores as of {asof[:10]}")
 
 
 def git_push(paths: list[Path], message: str) -> None:
-    """stage only these files (never `git add -A`, so nothing else can ride along), commit, push."""
+    """stage only these files (never `git add -A`, so nothing else can ride along), commit, push.
+    pulls first: an edit made on github (like the devcontainer folder) blocked every push for 4 weeks"""
     rel = [str(p.relative_to(ROOT)) for p in paths]
-    for cmd in (["git", "add", "--", *rel], ["git", "commit", "-m", message, "--", *rel], ["git", "push"]):
+    for cmd in (["git", "add", "--", *rel], ["git", "commit", "-m", message, "--", *rel],
+                ["git", "pull", "--rebase", "--autostash"], ["git", "push"]):
         subprocess.run(cmd, cwd=ROOT, check=True)
 
 

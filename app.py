@@ -160,11 +160,16 @@ with tab_live:
         if s.get("resolved_with_forecast"):
             st.write(f"brier on resolved questions: market {s['brier_market']:.3f}, agent {s['brier_agent']:.3f}, "
                      f"combined {s['brier_combined']:.3f}.")
+        if s.get("resolved_but_pushed_late"):
+            st.caption(f"these count only forecasts github received before the market closed. a sync problem kept "
+                       f"four weeks off github until 2026-12-21, so {s['resolved_but_pushed_late']} resolved "
+                       f"forecasts can't be proven to come first. they're left out here and still in the table "
+                       f"below (on_time = false).")
     live = d["live_scores"] if d["live_scores"] is not None else d["live"]
     if live is not None:
         live = live.assign(week=pd.to_datetime(live["snapshot"], utc=True).dt.strftime("%Y-%m-%d"))
         cols = ["week", "question", "market_p", "agent_p", "combined_p"] + (
-            ["status", "outcome"] if "status" in live else [])
+            ["status", "outcome"] if "status" in live else []) + (["on_time"] if "on_time" in live else [])
         st.dataframe(live[cols].rename(columns={"market_p": "market", "agent_p": "agent", "combined_p": "combined"})
                      .round(2), hide_index=True, use_container_width=True)
 

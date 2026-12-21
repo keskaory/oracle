@@ -69,13 +69,15 @@ def test_record_without_a_forecast_has_no_combined():
 
 
 def test_outcome_mapping(monkeypatch):
-    replies = {"1": {"closed": True, "outcomePrices": '["1", "0"]'},
-               "2": {"closed": True, "outcomePrices": '["0", "1"]'},
+    t = "2026-11-30 18:00:00+00"
+    replies = {"1": {"closed": True, "outcomePrices": '["1", "0"]', "closedTime": t},
+               "2": {"closed": True, "outcomePrices": '["0", "1"]', "closedTime": t},
                "3": {"closed": False, "outcomePrices": '["0.6", "0.4"]'},
-               "4": {"closed": True, "outcomePrices": '["0.5", "0.5"]'}}
+               "4": {"closed": True, "outcomePrices": '["0.5", "0.5"]', "closedTime": t}}
     monkeypatch.setattr(forward, "get_json", lambda url, pause=0, asof="": replies[url.rsplit("/", 1)[1]])
     got = [forward.outcome_now(m, "x") for m in "1234"]
-    assert got == [("resolved", 1), ("resolved", 0), ("open", None), ("void", None)]
+    closed = "2026-11-30T18:00:00+00:00"
+    assert got == [("resolved", 1, closed), ("resolved", 0, closed), ("open", None, None), ("void", None, closed)]
 
 
 def test_market_recal_uses_the_frozen_train_fit():
@@ -89,7 +91,8 @@ def scored(weeks: int, per_week: int = 4) -> pd.DataFrame:
     for w in range(weeks):
         for i in range(per_week):
             rows.append({"status": "resolved", "event_id": f"e{w}_{i}", "snapshot": f"2026-11-{w + 1:02d}",
-                         "market_p": 0.3, "agent_p": 0.6, "combined_p": 0.32, "outcome": i % 2})
+                         "market_p": 0.3, "agent_p": 0.6, "combined_p": 0.32, "outcome": i % 2,
+                         "on_time": True})
     return pd.DataFrame(rows)
 
 
@@ -110,3 +113,17 @@ def test_summarize_adds_week_ci_after_enough_weeks_and_skips_unforecast():
     out = forward.summarize(s)
     assert out["resolved_with_forecast"] == len(s) - 2
     assert "combined_minus_market_recal_ci_by_week" in out
+
+
+def test_on_time_needs_github_to_have_it_before_the_market_closed():
+    pushed = pd.Series(["2026-11-16T00:00:00+00:00", "2026-12-21T22:00:00+00:00", None, "2026-11-16T00:00:00+00:00"])
+    closed = pd.Series(["2026-11-30T18:00:00+00:00", "2026-11-30T18:00:00+00:00", "2026-11-30T18:00:00+00:00", None])
+    # on time / pushed after it closed / never pushed / close time unknown
+    assert list(forward.on_time(pushed, closed)) == [True, False, False, False]
+
+
+def test_summarize_reports_late_forecasts_apart():
+    s = scored(weeks=3)
+    s.loc[:3, "on_time"] = False                                 # week 1 reached github too late
+    out = forward.summarize(s)
+    assert out["resolved_with_forecast"] == len(s) - 4 and out["resolved_but_pushed_late"] == 4
