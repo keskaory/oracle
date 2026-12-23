@@ -148,7 +148,7 @@ Categories come from Polymarket's own tags, assigned by a fixed priority order t
 
 ## the live forward test
 
-A backtest, however careful, is built after the outcomes are known. So the project keeps forecasting. Every Saturday night my laptop picks 30 currently open markets with the same rules, forecasts them with the same agent, and pushes the file to this repo right away (see `forward/predictions/`). GitHub's record of the push proves the forecast existed before the outcome. Each run also scores the older forecasts that have resolved since.
+A backtest, however careful, is built after the outcomes are known. So the project keeps forecasting. Every Saturday night my laptop picks 30 currently open markets with the same rules, forecasts them with the same agent, and pushes the file to this repo right away (see `forward/predictions/`). GitHub's record of the push proves the forecast existed before the outcome. Each run also checks the older forecasts. A week is scored only once all its questions have finished, and only if GitHub had the file before any of them closed, because questions that finish early lean "yes" and scoring a half-finished week would be biased. Four early weeks reached GitHub late because of a sync problem, so they're kept out of the score.
 
 The running scores are on the dashboard and in `forward/summary.json`, which each weekly run updates.
 

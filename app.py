@@ -148,28 +148,28 @@ with tab_fc:
 with tab_live:
     st.subheader("forecasts made before the outcome existed")
     st.write("every saturday night my laptop picks 30 open markets, forecasts them the same way, and pushes the "
-             "file to github right away, so github's record of the push proves the forecast came first. they get "
-             "scored as "
-             "they resolve.")
+             "file to github right away, so github's record of the push proves the forecast came first.")
     s = d["live_summary"]
     if s:
         a, b, c = st.columns(3)
         a.metric("weekly runs", s.get("weeks", 0))
         b.metric("forecasts", s.get("forecasts", 0))
-        c.metric("resolved so far", s.get("resolved_with_forecast", 0))
+        c.metric("scored so far", s.get("resolved_with_forecast", 0))
         if s.get("resolved_with_forecast"):
-            st.write(f"brier on resolved questions: market {s['brier_market']:.3f}, agent {s['brier_agent']:.3f}, "
+            st.write(f"brier on the scored weeks: market {s['brier_market']:.3f}, agent {s['brier_agent']:.3f}, "
                      f"combined {s['brier_combined']:.3f}.")
-        if s.get("resolved_but_pushed_late"):
-            st.caption(f"these count only forecasts github received before the market closed. a sync problem kept "
-                       f"four weeks off github until 2026-12-21, so {s['resolved_but_pushed_late']} resolved "
-                       f"forecasts can't be proven to come first. they're left out here and still in the table "
-                       f"below (on_time = false).")
+        st.caption("a week is scored only once all its questions have finished, and only if github had the file "
+                   "before any of them closed. questions that finish early lean \"yes\" (it happened), so "
+                   "scoring a half-finished week would be biased.")
+        if s.get("late_forecasts"):
+            st.caption(f"{s['late_forecasts']} forecasts are marked late: a sync problem kept four weeks off github "
+                       "until 2026-12-21, after some of their markets had closed. they're in the table below but "
+                       "not in the score.")
     live = d["live_scores"] if d["live_scores"] is not None else d["live"]
     if live is not None:
         live = live.assign(week=pd.to_datetime(live["snapshot"], utc=True).dt.strftime("%Y-%m-%d"))
         cols = ["week", "question", "market_p", "agent_p", "combined_p"] + (
-            ["status", "outcome"] if "status" in live else []) + (["on_time"] if "on_time" in live else [])
+            ["status", "outcome"] if "status" in live else []) + (["week_status"] if "week_status" in live else [])
         st.dataframe(live[cols].rename(columns={"market_p": "market", "agent_p": "agent", "combined_p": "combined"})
                      .round(2), hide_index=True, use_container_width=True)
 

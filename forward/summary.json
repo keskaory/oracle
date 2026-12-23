@@ -2,14 +2,19 @@
   "weeks": 5,
   "forecasts": 149,
   "status": {
-    "resolved": 93,
-    "open": 57
+    "resolved": 94,
+    "open": 56
   },
   "resolved_with_forecast": 30,
   "events": 30,
-  "resolved_but_pushed_late": 63,
-  "late_brier_market": 0.24350829225840384,
-  "late_brier_agent": 0.33740317460317454,
+  "weeks_by_status": {
+    "late": 4,
+    "counted": 1
+  },
+  "late_forecasts": 119,
+  "late_scored": 30,
+  "late_brier_market": 0.19648924962449613,
+  "late_brier_agent": 0.30879666666666666,
   "brier_market": 0.12412113070831342,
   "brier_market_recal": 0.12174722187734033,
   "brier_agent": 0.17275000000000001,

@@ -92,7 +92,7 @@ def scored(weeks: int, per_week: int = 4) -> pd.DataFrame:
         for i in range(per_week):
             rows.append({"status": "resolved", "event_id": f"e{w}_{i}", "snapshot": f"2026-11-{w + 1:02d}",
                          "market_p": 0.3, "agent_p": 0.6, "combined_p": 0.32, "outcome": i % 2,
-                         "on_time": True})
+                         "file": f"w{w}.jsonl", "week_status": "counted"})
     return pd.DataFrame(rows)
 
 
@@ -115,15 +115,34 @@ def test_summarize_adds_week_ci_after_enough_weeks_and_skips_unforecast():
     assert "combined_minus_market_recal_ci_by_week" in out
 
 
-def test_on_time_needs_github_to_have_it_before_the_market_closed():
-    pushed = pd.Series(["2026-11-16T00:00:00+00:00", "2026-12-21T22:00:00+00:00", None, "2026-11-16T00:00:00+00:00"])
-    closed = pd.Series(["2026-11-30T18:00:00+00:00", "2026-11-30T18:00:00+00:00", "2026-11-30T18:00:00+00:00", None])
-    # on time / pushed after it closed / never pushed / close time unknown
-    assert list(forward.on_time(pushed, closed)) == [True, False, False, False]
+def week(name: str, pushed: str | None, closes: list[str | None]) -> pd.DataFrame:
+    # a close time of None means the market is still open
+    return pd.DataFrame([{"file": name, "pushed_at": pushed, "closed_time": c,
+                          "status": "open" if c is None else "resolved"} for c in closes])
 
 
-def test_summarize_reports_late_forecasts_apart():
-    s = scored(weeks=3)
-    s.loc[:3, "on_time"] = False                                 # week 1 reached github too late
+def test_week_status_takes_whole_weeks():
+    d = pd.concat([
+        week("done", "2026-11-16T00:00:00+00:00", ["2026-11-24T00:00:00+00:00", "2026-11-30T00:00:00+00:00"]),
+        week("partial", "2026-11-16T00:00:00+00:00", ["2026-11-24T00:00:00+00:00", None]),
+        # pushed after one market closed: the still open one must not count later either (that would favor "no")
+        week("late", "2026-11-27T00:00:00+00:00", ["2026-11-24T00:00:00+00:00", None]),
+        week("late_done", "2026-11-27T00:00:00+00:00", ["2026-11-24T00:00:00+00:00", "2026-11-30T00:00:00+00:00"]),
+        week("never_pushed", None, ["2026-11-24T00:00:00+00:00", "2026-11-30T00:00:00+00:00"]),
+        week("new", None, [None, None]),                          # github's log can lag behind a fresh push
+    ], ignore_index=True)
+    got = d.assign(ws=forward.week_status(d)).groupby("file")["ws"].agg(["first", "nunique"])
+    assert got["first"].to_dict() == {"done": "counted", "partial": "waiting", "late": "late", "late_done": "late",
+                                      "never_pushed": "late", "new": "waiting"}
+    assert (got["nunique"] == 1).all()
+
+
+def test_summarize_leaves_out_late_and_unfinished_weeks():
+    s = scored(weeks=4)
+    s.loc[s["file"] == "w0.jsonl", "week_status"] = "late"          # finished, reported apart
+    s.loc[s["file"] == "w1.jsonl", "week_status"] = "late"
+    s.loc[4, "status"] = "open"                                   # w1 is late and unfinished: no score at all
+    s.loc[s["file"] == "w2.jsonl", "week_status"] = "waiting"
     out = forward.summarize(s)
-    assert out["resolved_with_forecast"] == len(s) - 4 and out["resolved_but_pushed_late"] == 4
+    assert out["resolved_with_forecast"] == 4 and out["late_scored"] == 4 and out["late_forecasts"] == 8
+    assert out["weeks_by_status"] == {"late": 2, "waiting": 1, "counted": 1}

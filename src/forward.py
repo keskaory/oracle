@@ -229,14 +229,18 @@ def outcome_now(market_id: str, asof: str) -> tuple[str, int | None, str | None]
 
 
 def summarize(s: pd.DataFrame) -> dict:
-    """scores on resolved questions that have an agent forecast. cis need a few events to mean anything."""
+    """scores on whole finished weeks that github had before any of their markets closed (see week_status).
+    cis need a few events to mean anything."""
     done = s[(s["status"] == "resolved") & s["agent_p"].notna()]
-    # d48: only forecasts that github shows were public before the market closed count. the rest are real
-    # forecasts too, but nobody outside can check that, so they're reported apart
-    late = done[~done["on_time"].astype(bool)]
-    r = done[done["on_time"].astype(bool)].copy()
+    # late weeks are real forecasts too, but nobody outside can check that, so they're reported apart, and
+    # also only once the whole week is finished
+    is_late = s["week_status"] == "late"
+    unfinished = set(s.loc[s["status"] == "open", "file"])
+    late = done[(done["week_status"] == "late") & ~done["file"].isin(unfinished)]
+    r = done[done["week_status"] == "counted"].copy()
     out = {"resolved_with_forecast": len(r), "events": int(r["event_id"].nunique()) if len(r) else 0,
-           "resolved_but_pushed_late": len(late)}
+           "weeks_by_status": s.groupby("file")["week_status"].first().value_counts().to_dict(),
+           "late_forecasts": int((is_late & s["agent_p"].notna()).sum()), "late_scored": len(late)}
     if len(late):
         out["late_brier_market"] = brier(late["market_p"], late["outcome"])
         out["late_brier_agent"] = brier(late["agent_p"], late["outcome"])
@@ -306,10 +310,20 @@ def push_times(files: list[Path]) -> pd.DataFrame:
     return known
 
 
-def on_time(pushed_at: pd.Series, closed_time: pd.Series) -> pd.Series:
-    # a forecast counts only if github had it before polymarket closed the market. unknown either way = not on time
-    p, c = pd.to_datetime(pushed_at, utc=True), pd.to_datetime(closed_time, utc=True, format="mixed")
-    return (p < c).fillna(False) & p.notna() & c.notna()
+def week_status(d: pd.DataFrame) -> pd.Series:
+    """one label per row, the same for the whole week: 'late', 'waiting' or 'counted' (d49).
+    weeks count whole or not at all. "will x happen by friday" closes early when the answer is yes, so scoring
+    whichever questions happen to be closed (or dropping the ones that closed before a late push) picks
+    questions by their outcome. same trap as the first snapshot design (d06)."""
+    def label(w: pd.DataFrame) -> str:
+        closed = w[w["status"] != "open"]
+        pushed = pd.to_datetime(w["pushed_at"].iloc[0], utc=True)
+        times = pd.to_datetime(closed["closed_time"], utc=True, format="mixed")
+        # an unknown push or close time can't prove anything, so it counts as late
+        if len(closed) and (pd.isna(pushed) or times.isna().any() or pushed >= times.min()):
+            return "late"
+        return "counted" if len(closed) == len(w) else "waiting"
+    return d["file"].map({name: label(w) for name, w in d.groupby("file")})
 
 
 def score(push: bool) -> None:
@@ -321,7 +335,7 @@ def score(push: bool) -> None:
     preds["status"], preds["outcome"], preds["closed_time"] = zip(*looked)
     pushed = push_times(files)
     preds["pushed_at"] = preds["file"].map(pushed.set_index("file")["pushed_at"])
-    preds["on_time"] = on_time(preds["pushed_at"], preds["closed_time"])
+    preds["week_status"] = week_status(preds)
     preds["scored_at"] = asof
     preds.to_csv(FWD / "scores.csv", index=False)
     summary = {"weeks": len(files), "forecasts": int(preds["agent_p"].notna().sum()),
